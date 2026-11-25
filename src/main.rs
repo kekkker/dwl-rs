@@ -49,6 +49,9 @@ fn main() {
     tracing::info!("listening on WAYLAND_DISPLAY={}", state.socket.to_string_lossy());
     unsafe {
         std::env::set_var("WAYLAND_DISPLAY", &state.socket);
+        // started from a TTY this is "tty", which makes Electron/Chromium apps pick X11
+        // (and then screen sharing only sees XWayland's empty root window)
+        std::env::set_var("XDG_SESSION_TYPE", "wayland");
         std::env::remove_var("DISPLAY");
     }
     let mut pids = vec![];
