@@ -246,6 +246,17 @@ impl State {
             .cloned()
     }
 
+    /// Like `focustop`, but a sticky client only wins when the viewed tags have
+    /// nothing else, so switching tags lands on that tag's own windows.
+    fn focustop_tagged(&self, mi: usize) -> Option<Window> {
+        let m = self.mons.get(mi)?;
+        self.fstack
+            .iter()
+            .find(|w| self.client_idx(w).is_some_and(|ci| !self.clients[ci].sticky && self.visible_on(&self.clients[ci], m)))
+            .cloned()
+            .or_else(|| self.focustop(mi))
+    }
+
     pub fn sel(&self) -> Option<usize> {
         self.selmon_idx().and_then(|mi| self.focustop(mi)).and_then(|w| self.client_idx(&w))
     }
@@ -667,7 +678,7 @@ impl State {
                 if ui & TAGMASK != 0 {
                     m.tagset[m.seltags] = ui & TAGMASK;
                 }
-                self.focus_top();
+                self.focus(self.focustop_tagged(mi), true);
                 self.arrange(mi);
             }
             ToggleView(ui) => {
@@ -676,7 +687,7 @@ impl State {
                 let new = m.tags() ^ (ui & TAGMASK);
                 if new != 0 {
                     m.tagset[m.seltags] = new;
-                    self.focus_top();
+                    self.focus(self.focustop_tagged(mi), true);
                     self.arrange(mi);
                 }
             }
