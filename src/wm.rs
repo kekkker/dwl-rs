@@ -638,7 +638,10 @@ impl State {
             }
             IncNmaster(i) => {
                 let Some(mi) = sm else { return };
-                self.mons[mi].nmaster = (self.mons[mi].nmaster + i).max(0);
+                // cap at the tiled count so overshooting never needs extra presses to undo
+                let m = &self.mons[mi];
+                let n = self.clients.iter().filter(|c| self.visible_on(c, m) && !c.floating && !c.fullscreen).count() as i32;
+                self.mons[mi].nmaster = (m.nmaster.min(n) + i).clamp(0, n);
                 self.arrange(mi);
             }
             SetMfact(f) => {
