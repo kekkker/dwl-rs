@@ -48,6 +48,9 @@ use crate::{
 type Alloc = GbmAllocator<DrmDeviceFd>;
 type Exporter = GbmFramebufferExporter<DrmDeviceFd>;
 
+/// How often to probe connectors while no output is lit; amdgpu autosuspends after 5s.
+const HOTPLUG_POLL: Duration = Duration::from_secs(10);
+
 pub struct Udev {
     session: LibSeatSession,
     drm: DrmOutputManager<Alloc, Exporter, (), DrmDeviceFd>,
@@ -174,6 +177,17 @@ pub fn init(event_loop: &mut EventLoop<'static, State>, s: &mut State) -> Result
         {
             scan(s);
         }
+    })?;
+    // With every output off, a GPU can runtime-suspend and then miss the hotplug of a monitor
+    // turned back on (seen on amdgpu dGPUs). Probing wakes it, and waking re-detects connectors.
+    lh.insert_source(Timer::from_duration(HOTPLUG_POLL), |_, _, s| {
+        if let Backend::Udev(u) = &s.backend
+            && u.surfaces.is_empty()
+            && u.session.is_active()
+        {
+            scan(s);
+        }
+        TimeoutAction::ToDuration(HOTPLUG_POLL)
     })?;
 
     crate::gamma::init(&s.dh);
