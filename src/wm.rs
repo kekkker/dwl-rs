@@ -137,6 +137,8 @@ pub fn command(cmd: &[&str]) -> std::process::Command {
     unsafe {
         c.pre_exec(|| {
             let _ = smithay::reexports::rustix::process::setsid();
+            // the mask is inherited across exec; undo the blocking done for our Signals source
+            nix::sys::signal::SigSet::all().thread_unblock()?;
             Ok(())
         });
     }

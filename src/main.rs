@@ -9,6 +9,7 @@ mod wm;
 
 use std::{path::Path, process::Stdio};
 
+use calloop::signals::{Signal as Sig, Signals};
 use smithay::reexports::{
     calloop::EventLoop,
     rustix::process::{Pid, Signal, kill_process},
@@ -35,6 +36,13 @@ fn main() {
     }
 
     let mut event_loop = EventLoop::try_new().expect("failed to create event loop");
+    // like dwl: quit cleanly on SIGINT/SIGTERM, so the socket is removed and children are killed.
+    // Signals blocks them on this thread, so this must run before anything starts other threads.
+    let signals = Signals::new(&[Sig::SIGINT, Sig::SIGTERM]).expect("failed to block signals");
+    event_loop
+        .handle()
+        .insert_source(signals, |_, _, s: &mut State| s.running = false)
+        .expect("failed to add signal source");
     let display = Display::new().expect("failed to create display");
     let mut state = State::new(&mut event_loop, display, Box::new(std::io::sink()));
 
