@@ -1,12 +1,15 @@
 // dwl's window management: clients, monitors, tags, layouts, actions.
-use std::io::Write;
+use std::{
+    io::Write,
+    time::{Duration, Instant},
+};
 
 use smithay::{
     backend::renderer::element::solid::SolidColorBuffer,
     desktop::{Window, layer_map_for_output},
     output::{Output, Scale},
     reexports::wayland_protocols::xdg::shell::server::xdg_toplevel::State as XdgState,
-    utils::{Logical, Point, Rectangle, SERIAL_COUNTER},
+    utils::{Logical, Point, Rectangle, SERIAL_COUNTER, Serial},
     wayland::{
         compositor::with_states,
         shell::{
@@ -19,6 +22,8 @@ use smithay::{
 use crate::{config::*, state::State};
 
 pub const TAGMASK: u32 = (1 << TAGCOUNT) - 1;
+/// How long a frame is held for a client that is slow to resize (dwl waits forever).
+const RESIZE_TIMEOUT: Duration = Duration::from_millis(200);
 
 pub struct Key(pub u32, pub u32, pub Action);
 
@@ -77,6 +82,8 @@ pub struct Client {
     pub sticky: bool,
     pub geom: Rectangle<i32, Logical>, // includes the border
     pub prev: Rectangle<i32, Logical>,
+    /// Configure the client has not yet committed a buffer for, and when the wait began (dwl's `c->resize`).
+    pub resize: Option<(Serial, Instant)>,
     pub borders: [SolidColorBuffer; 4],
 }
 
@@ -259,6 +266,15 @@ impl State {
             .or_else(|| self.focustop(mi))
     }
 
+    /// dwl's rendermon check: hold `o`'s next frame while a visible tiled client still owes a
+    /// buffer at its new size, so a re-tile shows up all at once instead of window by window.
+    pub fn resize_pending(&self, o: &Output) -> bool {
+        let Some(m) = self.mon_idx(o).map(|mi| &self.mons[mi]) else { return false };
+        self.clients.iter().any(|c| {
+            !c.floating && self.visible_on(c, m) && c.resize.is_some_and(|(_, since)| since.elapsed() < RESIZE_TIMEOUT)
+        })
+    }
+
     pub fn sel(&self) -> Option<usize> {
         self.selmon_idx().and_then(|mi| self.focustop(mi)).and_then(|w| self.client_idx(&w))
     }
@@ -287,8 +303,10 @@ impl State {
         c.geom = geo;
         let t = c.window.toplevel().unwrap();
         t.with_pending_state(|s| s.size = Some((geo.size.w - 2 * bw, geo.size.h - 2 * bw).into()));
-        if t.is_initial_configure_sent() {
-            t.send_pending_configure();
+        if t.is_initial_configure_sent()
+            && let Some(serial) = t.send_pending_configure()
+        {
+            c.resize = Some((serial, c.resize.map_or_else(Instant::now, |(_, since)| since)));
         }
         let loc = geo.loc + Point::from((bw, bw));
         if self.space.element_location(&c.window) != Some(loc) {
@@ -478,6 +496,7 @@ impl State {
                 sticky: false,
                 geom,
                 prev: geom,
+                resize: None,
                 borders: Default::default(),
             },
         );

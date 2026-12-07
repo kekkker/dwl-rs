@@ -215,7 +215,11 @@ pub fn post_render(s: &mut State, r: &mut GlesRenderer, output: &Output, elems: 
             }
         }
     }
+    send_frames(s, output);
+}
 
+/// Frame callbacks and preferred scale, also sent for held frames so clients keep drawing.
+pub fn send_frames(s: &mut State, output: &Output) {
     let now = s.start.elapsed();
     let o = output.clone();
     let og = s.space.output_geometry(output).unwrap_or_default();

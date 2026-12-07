@@ -351,9 +351,16 @@ impl CompositorHandler for State {
             }
             return;
         }
-        if let Some(w) = self.clients.iter().find(|c| c.window.toplevel().unwrap().wl_surface() == &root) {
-            let w = w.window.clone();
+        if let Some(ci) = self.clients.iter().position(|c| c.window.toplevel().unwrap().wl_surface() == &root) {
+            let c = &mut self.clients[ci];
+            let w = c.window.clone();
             w.on_commit();
+            // the client caught up with the size we asked for
+            if let Some((serial, _)) = c.resize
+                && w.toplevel().unwrap().with_cached_state(|s| s.last_acked.as_ref().is_some_and(|a| a.serial.is_no_older_than(&serial)))
+            {
+                c.resize = None;
+            }
             if &root == surface && !has_buffer(surface) {
                 // client unmapped itself; treat it as new again
                 self.unmap_client(&w);

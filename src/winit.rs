@@ -1,4 +1,6 @@
 // Nested backend: runs inside another Wayland/X11 session as a window.
+use std::time::Duration;
+
 use smithay::{
     backend::{
         egl::EGLDevice,
@@ -6,7 +8,10 @@ use smithay::{
         winit::{self, WinitEvent, WinitGraphicsBackend},
     },
     output::{Mode, Output, PhysicalProperties, Subpixel},
-    reexports::calloop::EventLoop,
+    reexports::calloop::{
+        EventLoop,
+        timer::{TimeoutAction, Timer},
+    },
     utils::Transform,
     wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState},
 };
@@ -67,6 +72,19 @@ pub fn init(event_loop: &mut EventLoop<'static, State>, s: &mut State) -> Result
 fn redraw(s: &mut State) {
     let Backend::Winit(mut w) = std::mem::replace(&mut s.backend, Backend::None) else { return };
     let output = w.output.clone();
+    if s.resize_pending(&output) {
+        // keep the old frame up; skipping the swap loses the host's pacing, so retry on a timer
+        render::send_frames(s, &output);
+        s.backend = Backend::Winit(w);
+        let timer = Timer::from_duration(Duration::from_millis(16));
+        let _ = s.lh.insert_source(timer, |_, _, s| {
+            if let Backend::Winit(w) = &s.backend {
+                w.backend.window().request_redraw();
+            }
+            TimeoutAction::Drop
+        });
+        return;
+    }
     let (elems, ncursor, clear) = render::output_elements(s, w.backend.renderer(), &output);
     let damage = match w.backend.bind() {
         Ok((r, mut fb)) => w.damage.render_output(r, &mut fb, 0, &elems, clear).ok().and_then(|r| r.damage.cloned()),

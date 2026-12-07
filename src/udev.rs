@@ -276,6 +276,13 @@ fn render_surface(s: &mut State, crtc: crtc::Handle) {
     let Backend::Udev(mut u) = std::mem::replace(&mut s.backend, Backend::None) else { return };
     if let Some(x) = u.surfaces.get_mut(&crtc) {
         let output = x.output.clone();
+        if s.resize_pending(&output) {
+            // keep the old frame up and retry next refresh, pending stays set
+            fake_vblank(s, crtc, x);
+            render::send_frames(s, &output);
+            s.backend = Backend::Udev(u);
+            return;
+        }
         let (elems, ncursor, clear) = render::output_elements(s, &mut u.renderer, &output);
         x.pending = false;
         match x.drm.render_frame(&mut u.renderer, &elems, clear, FrameFlags::DEFAULT) {
@@ -283,23 +290,26 @@ fn render_surface(s: &mut State, crtc: crtc::Handle) {
                 Ok(()) => x.busy = true,
                 Err(e) => tracing::warn!("queue_frame: {e}"),
             },
-            Ok(_) => {
-                // nothing changed; pace frame callbacks as if a vblank happened
-                x.busy = true;
-                let refresh = output.current_mode().map_or(60_000, |m| m.refresh).max(1) as u64;
-                let timer = Timer::from_duration(Duration::from_micros(1_000_000_000 / refresh));
-                let _ = s.lh.insert_source(timer, move |_, _, s| {
-                    if let Backend::Udev(u) = &mut s.backend
-                        && let Some(x) = u.surfaces.get_mut(&crtc)
-                    {
-                        x.busy = false;
-                    }
-                    TimeoutAction::Drop
-                });
-            }
+            // nothing changed; pace frame callbacks as if a vblank happened
+            Ok(_) => fake_vblank(s, crtc, x),
             Err(e) => tracing::warn!("render_frame: {e}"),
         }
         render::post_render(s, &mut u.renderer, &output, &elems, ncursor, clear);
     }
     s.backend = Backend::Udev(u);
+}
+
+/// Mark the output busy for one refresh period, as if a frame had been queued.
+fn fake_vblank(s: &State, crtc: crtc::Handle, x: &mut Surface) {
+    x.busy = true;
+    let refresh = x.output.current_mode().map_or(60_000, |m| m.refresh).max(1) as u64;
+    let timer = Timer::from_duration(Duration::from_micros(1_000_000_000 / refresh));
+    let _ = s.lh.insert_source(timer, move |_, _, s| {
+        if let Backend::Udev(u) = &mut s.backend
+            && let Some(x) = u.surfaces.get_mut(&crtc)
+        {
+            x.busy = false;
+        }
+        TimeoutAction::Drop
+    });
 }
